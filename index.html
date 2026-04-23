@@ -480,6 +480,7 @@
       font-size: 14px;
       line-height: 1.5;
       margin-bottom: 4px;
+      white-space: pre-wrap;
     }
 
     .message-translation {
@@ -489,6 +490,26 @@
       padding-top: 8px;
       border-top: 1px solid rgba(255,255,255,0.08);
       margin-top: 4px;
+    }
+
+    .message-toggle-row {
+      display: flex;
+      justify-content: flex-start;
+      margin-top: 10px;
+    }
+
+    .message-toggle-btn {
+      border: none;
+      background: transparent;
+      color: var(--accent);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      padding: 0;
+    }
+
+    .message-toggle-btn:hover {
+      opacity: 0.85;
     }
 
     .message-time {
@@ -503,7 +524,7 @@
 
     .voice-note {
       display: flex;
-      align-items: center;
+      align-items: flex-start;
       gap: 12px;
       padding: 12px;
       background: rgba(0,194,255,0.1);
@@ -528,6 +549,59 @@
     .voice-duration {
       font-size: 13px;
       color: var(--text);
+    }
+
+    .voice-copy {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .voice-title {
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+
+    .voice-summary {
+      font-size: 13px;
+      line-height: 1.45;
+      color: var(--text);
+      white-space: pre-wrap;
+    }
+
+    .voice-translation-text {
+      margin-top: 8px;
+    }
+
+    .voice-transcript-dropdown {
+      margin-top: 8px;
+      border-top: 1px solid rgba(255,255,255,0.08);
+      padding-top: 8px;
+    }
+
+    .voice-transcript-dropdown summary {
+      list-style: none;
+      cursor: pointer;
+      color: var(--accent);
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .voice-transcript-dropdown summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .voice-transcript-dropdown summary::after {
+      content: '▾';
+      margin-left: 6px;
+      font-size: 11px;
+    }
+
+    .voice-transcript-text {
+      margin-top: 8px;
     }
 
     .empty-chat {

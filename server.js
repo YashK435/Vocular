@@ -183,6 +183,16 @@ app.post('/api/upload-voice', upload.single('audio'), (req, res) => {
 io.on('connection', (socket) => {
   console.log('Client connected:', socket.id);
 
+  function findMessage(roomId, messageId) {
+    const room = chatRooms.get(roomId);
+    if (!room) return null;
+
+    const message = room.messages.find(entry => entry.id === messageId);
+    if (!message) return null;
+
+    return { room, message };
+  }
+
   socket.on('user:register', (data) => {
     const { phone } = data;
     const user = users.get(phone);
@@ -328,6 +338,24 @@ io.on('connection', (socket) => {
     });
     
     console.log(`Message sent in room ${roomId}: ${message.type}`);
+  });
+
+  socket.on('message:cache-translation', (data) => {
+    const { roomId, messageId, language, field, translatedText } = data;
+    const result = findMessage(roomId, messageId);
+
+    if (!result || !language || !translatedText) {
+      return;
+    }
+
+    const { message } = result;
+    const translationField = field === 'transcript' ? 'transcript' : 'text';
+
+    if (!message.translations[language]) {
+      message.translations[language] = {};
+    }
+
+    message.translations[language][translationField] = translatedText;
   });
 
   socket.on('typing:start', (data) => {

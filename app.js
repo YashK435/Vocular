@@ -244,6 +244,126 @@ function getAvatarColor(name) {
   return colors[hash % colors.length];
 }
 
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function setMobileChatVisibility() {
+  if (window.innerWidth <= 768) {
+    document.getElementById('sidebar').classList.remove('show');
+    document.getElementById('mainChat').classList.add('show');
+  }
+}
+
+function getMessageTranslation(message, field, language = currentUser?.language) {
+  if (!message?.translations || !language) return '';
+
+  const translation = message.translations[language];
+  if (!translation) return '';
+
+  return field === 'transcript' ? (translation.transcript || '') : (translation.text || '');
+}
+
+function cacheMessageTranslation(message, field, translatedText, language = currentUser?.language) {
+  if (!message || !translatedText || !language) return;
+
+  if (!message.translations) {
+    message.translations = {};
+  }
+
+  if (!message.translations[language]) {
+    message.translations[language] = {};
+  }
+
+  const cacheField = field === 'transcript' ? 'transcript' : 'text';
+  message.translations[language][cacheField] = translatedText;
+
+  if (socket) {
+    socket.emit('message:cache-translation', {
+      roomId: message.roomId,
+      messageId: message.id,
+      language,
+      field: cacheField,
+      translatedText
+    });
+  }
+}
+
+async function getTranslatedMessageValue(message, field) {
+  const sourceText = field === 'transcript' ? message.transcript : message.content;
+  if (!sourceText || !currentUser || message.originalLanguage === currentUser.language) {
+    return sourceText || '';
+  }
+
+  const cached = getMessageTranslation(message, field);
+  if (cached) {
+    return cached;
+  }
+
+  const translated = await translateText(
+    sourceText,
+    message.originalLanguage,
+    currentUser.language
+  );
+
+  if (translated && translated !== sourceText) {
+    cacheMessageTranslation(message, field, translated);
+  }
+
+  return translated || sourceText;
+}
+
+async function buildRenderedMessage(message) {
+  const needsTranslation = Boolean(currentUser && currentUser.language !== message.originalLanguage);
+  const rendered = {
+    message,
+    needsTranslation,
+    originalText: message.content || '',
+    translatedText: message.content || '',
+    originalTranscript: message.transcript || '',
+    translatedTranscript: message.transcript || ''
+  };
+
+  if (!needsTranslation) {
+    return rendered;
+  }
+
+  if (message.type === 'voice' && message.transcript) {
+    rendered.translatedTranscript = await getTranslatedMessageValue(message, 'transcript');
+    return rendered;
+  }
+
+  if (message.type === 'text') {
+    rendered.translatedText = await getTranslatedMessageValue(message, 'text');
+  }
+
+  return rendered;
+}
+
+async function renderRoomMessages(messages) {
+  const messagesArea = document.getElementById('messagesArea');
+  if (!messagesArea) return;
+  const roomId = currentRoom;
+
+  messagesArea.innerHTML = '';
+
+  const orderedMessages = [...(messages || [])].sort((a, b) => {
+    if (a.timestamp === b.timestamp) {
+      return String(a.id).localeCompare(String(b.id));
+    }
+    return a.timestamp - b.timestamp;
+  });
+
+  const renderedMessages = await Promise.all(orderedMessages.map(buildRenderedMessage));
+  if (currentRoom !== roomId) return;
+  renderedMessages.forEach(renderedMessage => appendMessage(renderedMessage));
+}
+
 // ========== SOCKET FUNCTIONS ==========
 
 function initializeSocket() {
@@ -271,29 +391,11 @@ function initializeSocket() {
   socket.on('message:received', async (data) => {
     console.log('Message received:', data);
     
-    const { message, needsTranslation } = data;
+    const { message } = data;
     
     // Add message to current room if open
     if (currentRoom === message.roomId) {
-      let translatedContent = message.content;
-      
-      if (needsTranslation) {
-        if (message.type === 'text') {
-          translatedContent = await translateText(
-            message.content,
-            message.originalLanguage,
-            currentUser.language
-          );
-        } else if (message.type === 'voice' && message.transcript) {
-          translatedContent = await translateText(
-            message.transcript,
-            message.originalLanguage,
-            currentUser.language
-          );
-        }
-      }
-      
-      appendMessage(message, translatedContent, needsTranslation);
+      appendMessage(await buildRenderedMessage(message));
     }
     
     // Play notification sound
@@ -337,8 +439,13 @@ function loadChatList() {
 
 function renderChatList(rooms) {
   const listEl = document.getElementById('chatList');
+  const sortedRooms = [...(rooms || [])].sort((a, b) => {
+    const aTime = a.lastMessage?.timestamp || 0;
+    const bTime = b.lastMessage?.timestamp || 0;
+    return bTime - aTime;
+  });
   
-  if (!rooms || rooms.length === 0) {
+  if (!sortedRooms.length) {
     listEl.innerHTML = `
       <div class="empty-chats">
         <div class="empty-icon">💬</div>
@@ -349,7 +456,7 @@ function renderChatList(rooms) {
     return;
   }
   
-  listEl.innerHTML = rooms.map(room => {
+  listEl.innerHTML = sortedRooms.map(room => {
     const lastMsg = room.lastMessage;
     const lastMsgText = lastMsg 
       ? (lastMsg.type === 'voice' ? '🎤 Voice message' : lastMsg.content.substring(0, 40))
@@ -357,7 +464,7 @@ function renderChatList(rooms) {
     const lastMsgTime = lastMsg ? formatTime(lastMsg.timestamp) : '';
     
     return `
-      <div class="chat-item ${currentRoom === room.id ? 'active' : ''}" onclick="startChatWithRoom('${room.id}', '${room.participant.phone}')">
+      <div class="chat-item ${currentRoom === room.id ? 'active' : ''}" data-phone="${room.participant.phone}" onclick="startChatWithRoom('${room.id}', '${room.participant.phone}')">
         <div class="contact-avatar" style="background: ${getAvatarColor(room.participant.name)}">
           ${getInitials(room.participant.name)}
           <div class="status-indicator ${room.participant.status === 'online' ? '' : 'offline'}"></div>
@@ -444,11 +551,7 @@ function startChatWithRoom(roomId, participantPhone) {
     });
   }
   
-  // Mobile: hide sidebar, show chat
-  if (window.innerWidth <= 768) {
-    document.getElementById('sidebar').classList.remove('show');
-    document.getElementById('mainChat').classList.add('show');
-  }
+  setMobileChatVisibility();
 }
 
 function openChatRoom(room) {
@@ -488,23 +591,8 @@ function openChatRoom(room) {
     </div>
   `;
   
-  // Load existing messages
-  if (room.messages && room.messages.length > 0) {
-    room.messages.forEach(async msg => {
-      let translatedContent = msg.content;
-      const needsTranslation = currentUser.language !== msg.originalLanguage;
-      
-      if (needsTranslation && msg.type === 'text') {
-        translatedContent = await translateText(
-          msg.content,
-          msg.originalLanguage,
-          currentUser.language
-        );
-      }
-      
-      appendMessage(msg, translatedContent, needsTranslation);
-    });
-  }
+  setMobileChatVisibility();
+  renderRoomMessages(room.messages);
   
   // Focus input
   setTimeout(() => {
@@ -570,34 +658,64 @@ function sendMessage() {
   });
 }
 
-function appendMessage(message, translatedContent, showTranslation) {
+function appendMessage(renderedMessage) {
   const messagesArea = document.getElementById('messagesArea');
   if (!messagesArea) return;
-  
+ 
+  const {
+    message,
+    needsTranslation,
+    originalText,
+    translatedText,
+    originalTranscript,
+    translatedTranscript
+  } = renderedMessage;
   const isSent = message.sender === currentUser.phone;
   const messageEl = document.createElement('div');
   messageEl.className = `message ${isSent ? 'sent' : 'received'}`;
+  messageEl.dataset.messageId = message.id;
+
+  const hasTranslatedText = needsTranslation && translatedText && translatedText !== originalText;
+  const hasTranslatedTranscript = needsTranslation && translatedTranscript && translatedTranscript !== originalTranscript;
   
   if (message.type === 'voice') {
-    const transcriptText = message.transcript || 'Voice message';
-    const displayText = showTranslation && translatedContent !== message.content ? translatedContent : transcriptText;
+    const summaryText = hasTranslatedTranscript ? translatedTranscript : (originalTranscript || 'Voice message');
+    const transcriptSummaryLabel = originalTranscript ? 'Show transcribed message' : 'Show message details';
     messageEl.innerHTML = `
       <div class="message-bubble">
         <div class="voice-note">
           <button class="play-voice-btn" onclick="playVoiceMessage('${message.content}')">
             ▶
           </button>
-          <span class="voice-duration">${displayText}</span>
+          <div class="voice-copy">
+            <div class="voice-title">Voice note</div>
+            <div class="voice-summary${hasTranslatedTranscript ? '' : ' hidden'}" data-role="voice-summary-translated">${escapeHtml(summaryText)}</div>
+            <div class="voice-summary${hasTranslatedTranscript ? ' hidden' : ''}" data-role="voice-summary-original">${escapeHtml(originalTranscript || 'Voice message')}</div>
+          </div>
         </div>
-        ${showTranslation && translatedContent !== message.content ? `<div class="message-translation">${transcriptText}</div>` : ''}
+        ${hasTranslatedTranscript ? `
+          <div class="message-toggle-row">
+            <button class="message-toggle-btn" type="button" onclick="toggleVoiceTranslation('${message.id}')">See original</button>
+          </div>
+        ` : ''}
+        <div class="message-text voice-translation-text${hasTranslatedTranscript ? '' : ' hidden'}" data-role="voice-translated">${escapeHtml(translatedTranscript)}</div>
+        <details class="voice-transcript-dropdown"${hasTranslatedTranscript ? '' : ' open'}>
+          <summary>${transcriptSummaryLabel}</summary>
+          <div class="message-translation voice-transcript-text" data-role="voice-original">${escapeHtml(originalTranscript || 'No transcript available')}</div>
+        </details>
         <div class="message-time">${formatTime(message.timestamp)}</div>
       </div>
     `;
   } else {
     messageEl.innerHTML = `
       <div class="message-bubble">
-        <div class="message-text">${message.content}</div>
-        ${showTranslation ? `<div class="message-translation">📝 ${translatedContent}</div>` : ''}
+        <div class="message-text" data-role="text-primary">${escapeHtml(hasTranslatedText ? translatedText : originalText)}</div>
+        ${hasTranslatedText ? `
+          <div class="message-text hidden" data-role="text-original">${escapeHtml(originalText)}</div>
+          <div class="message-toggle-row">
+            <button class="message-toggle-btn" type="button" onclick="toggleOriginalText('${message.id}')">See original</button>
+          </div>
+        ` : ''}
         <div class="message-time">${formatTime(message.timestamp)}</div>
       </div>
     `;
@@ -697,6 +815,8 @@ async function processVoiceMessage() {
         message
       });
     }
+
+    setMobileChatVisibility();
     
   } catch (error) {
     console.error('Voice message error:', error);
@@ -705,6 +825,40 @@ async function processVoiceMessage() {
     sendBtn.innerHTML = originalContent;
     sendBtn.disabled = false;
   }
+}
+
+function toggleOriginalText(messageId) {
+  const messageEl = document.querySelector(`.message[data-message-id="${messageId}"]`);
+  if (!messageEl) return;
+
+  const primaryText = messageEl.querySelector('[data-role="text-primary"]');
+  const originalText = messageEl.querySelector('[data-role="text-original"]');
+  const toggleBtn = messageEl.querySelector('.message-toggle-btn');
+
+  if (!primaryText || !originalText || !toggleBtn) return;
+
+  const showingOriginal = !originalText.classList.contains('hidden');
+  originalText.classList.toggle('hidden', showingOriginal);
+  primaryText.classList.toggle('hidden', !showingOriginal);
+  toggleBtn.textContent = showingOriginal ? 'See original' : 'See translation';
+}
+
+function toggleVoiceTranslation(messageId) {
+  const messageEl = document.querySelector(`.message[data-message-id="${messageId}"]`);
+  if (!messageEl) return;
+
+  const translatedText = messageEl.querySelector('[data-role="voice-translated"]');
+  const translatedSummary = messageEl.querySelector('[data-role="voice-summary-translated"]');
+  const originalSummary = messageEl.querySelector('[data-role="voice-summary-original"]');
+  const toggleBtn = messageEl.querySelector('.message-toggle-btn');
+
+  if (!translatedText || !toggleBtn) return;
+
+  const showingTranslation = !translatedText.classList.contains('hidden');
+  translatedText.classList.toggle('hidden', showingTranslation);
+  translatedSummary?.classList.toggle('hidden', showingTranslation);
+  originalSummary?.classList.toggle('hidden', !showingTranslation);
+  toggleBtn.textContent = showingTranslation ? 'See translation' : 'See original';
 }
 
 async function playVoiceMessage(url) {
