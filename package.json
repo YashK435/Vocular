@@ -1,0 +1,29 @@
+{
+  "name": "vocular-chat",
+  "version": "1.0.0",
+  "description": "Multilingual real-time chat application with voice translation",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "nodemon server.js"
+  },
+  "keywords": [
+    "chat",
+    "translation",
+    "multilingual",
+    "voice",
+    "socketio"
+  ],
+  "author": "Vocular Team",
+  "license": "MIT",
+  "dependencies": {
+    "express": "^4.18.2",
+    "socket.io": "^4.6.1",
+    "cors": "^2.8.5",
+    "twilio": "^4.19.0",
+    "multer": "^1.4.5-lts.1"
+  },
+  "devDependencies": {
+    "nodemon": "^3.0.1"
+  }
+}
